@@ -78,3 +78,8 @@ hw-pagesize-sysctl-sandbox.patch
 
 # cupid: vm_swapfile_close stale-vp guard + swapfile close/open diagnostics + richer vnode panic fields.
 0041-cupid-swapfile-vnode-diag.patch
+
+# Diagnostic only: stash the last pager data_request / page-error / shared-region 4K slide / dyld pager
+# failure and the userspace reboot(2) caller, and append them to launchd's user-abort panic text (the
+# vnode_rele panic gains the reboot caller too). Drop once the launchd fault and the reboot unmount are named.
+cupid-userfault-pager-diag.patch

@@ -1,0 +1,428 @@
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -2211,13 +2211,26 @@
+ 		arm_saved_state64_t *cupid_ss = saved_state64(state);
+ 		uint64_t cupid_hdr[4] = { 0 };
+ 		uint64_t cupid_bits = 0;
++		extern uint64_t cupid_pf_rc, cupid_pf_off, cupid_pf_size;
++		extern char cupid_pf_pager[24];
++		extern uint64_t cupid_pe_err, cupid_pe_off;
++		extern char cupid_pe_pager[24];
++		extern uint64_t cupid_pm_stage;
++		extern uint64_t cupid_sr_stage, cupid_sr_sub, cupid_sr_off, cupid_sr_boff, cupid_sr_kr;
++		extern uint64_t cupid_sr_page, cupid_sr_part, cupid_sr_slide, cupid_sr_slid, cupid_sr_start, cupid_sr_end, cupid_sr_ver;
++		extern uint64_t cupid_dp_stage, cupid_dp_off, cupid_dp_uva, cupid_dp_retval, cupid_dp_fmt, cupid_dp_slide, cupid_dp_img;
++		extern uint64_t cupid_rb_howto, cupid_rb_pid;
++		extern char cupid_rb_comm[20];
+ 
+ 		(void)copyin((user_addr_t)get_saved_state_pc(state), (char *)&cupid_instr, sizeof(cupid_instr));
+ 		if (cupid_ss->x[25]) {
+ 			(void)copyin((user_addr_t)(cupid_ss->x[25] - 8), (char *)cupid_hdr, sizeof(cupid_hdr));
+ 			(void)copyin((user_addr_t)cupid_ss->x[21], (char *)&cupid_bits, sizeof(cupid_bits));
+ 		}
+-		panic("cupid uabort exc=0x%llx code=0x%llx far=0x%llx esr=0x%llx pc=0x%llx lr=0x%llx sp=0x%llx x16=0x%llx x17=0x%llx x8=0x%llx x20=0x%llx x21=0x%llx x22=0x%llx x23=0x%llx x24=0x%llx x25=0x%llx x26=0x%llx x27=0x%llx hsup=0x%llx h10=0x%llx h18=0x%llx bits=0x%llx ins=%08x",
++		panic("cupid uabort exc=0x%llx code=0x%llx far=0x%llx esr=0x%llx pc=0x%llx lr=0x%llx sp=0x%llx x16=0x%llx x17=0x%llx x8=0x%llx x20=0x%llx x21=0x%llx x22=0x%llx x23=0x%llx x24=0x%llx x25=0x%llx x26=0x%llx x27=0x%llx hsup=0x%llx h10=0x%llx h18=0x%llx bits=0x%llx ins=%08x"
++		    " pf=0x%llx,0x%llx,%s pe=0x%llx,0x%llx,%s pm=%llu"
++		    " sr=%llu/%llu/kr%llx/v%llu/o%llx,%llx/p%llu.%llu/sl%llx/sa%llx/sg%llx,%llx"
++		    " dp=%llu/r%llx/o%llx/u%llx/f%llu/sl%llx/im%llx rb=%llx/%llu/%s",
+ 		    (unsigned long long)exc, (unsigned long long)codes[0], (unsigned long long)fault_addr,
+ 		    (unsigned long long)esr, (unsigned long long)get_saved_state_pc(state),
+ 		    (unsigned long long)cupid_ss->lr, (unsigned long long)get_saved_state_sp(state),
+@@ -2229,7 +2242,19 @@
+ 		    (unsigned long long)cupid_ss->x[26], (unsigned long long)cupid_ss->x[27],
+ 		    (unsigned long long)cupid_hdr[1], (unsigned long long)cupid_hdr[2],
+ 		    (unsigned long long)cupid_hdr[3], (unsigned long long)cupid_bits,
+-		    cupid_instr);
++		    cupid_instr,
++		    (unsigned long long)cupid_pf_rc, (unsigned long long)cupid_pf_off, cupid_pf_pager,
++		    (unsigned long long)cupid_pe_err, (unsigned long long)cupid_pe_off, cupid_pe_pager,
++		    (unsigned long long)cupid_pm_stage,
++		    (unsigned long long)cupid_sr_stage, (unsigned long long)cupid_sr_sub, (unsigned long long)cupid_sr_kr,
++		    (unsigned long long)cupid_sr_ver, (unsigned long long)cupid_sr_off, (unsigned long long)cupid_sr_boff,
++		    (unsigned long long)cupid_sr_page, (unsigned long long)cupid_sr_part,
++		    (unsigned long long)cupid_sr_slide, (unsigned long long)cupid_sr_slid,
++		    (unsigned long long)cupid_sr_start, (unsigned long long)cupid_sr_end,
++		    (unsigned long long)cupid_dp_stage, (unsigned long long)cupid_dp_retval, (unsigned long long)cupid_dp_off,
++		    (unsigned long long)cupid_dp_uva, (unsigned long long)cupid_dp_fmt, (unsigned long long)cupid_dp_slide,
++		    (unsigned long long)cupid_dp_img,
++		    (unsigned long long)cupid_rb_howto, (unsigned long long)cupid_rb_pid, cupid_rb_comm);
+ 	}
+ 
+ 	exception_triage(exc, codes, numcodes);
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -1100,6 +1100,16 @@
+ unsigned int vm_fault_page_blocked_access = 0;
+ unsigned int vm_fault_page_forced_retry = 0;
+ 
++/* cupid diagnostic: last failed vm_fault_page pager request / page error (read by the sleh.c panic text). */
++uint64_t cupid_pf_rc;
++uint64_t cupid_pf_off;
++uint64_t cupid_pf_size;
++char     cupid_pf_pager[24];
++uint64_t cupid_pe_err;
++uint64_t cupid_pe_off;
++char     cupid_pe_pager[24];
++uint64_t cupid_pm_stage;
++
+ vm_fault_return_t
+ vm_fault_page(
+ 	/* Arguments: */
+@@ -1171,6 +1181,7 @@
+ 
+ 	interruptible = fault_info->interruptible;
+ 	interruptible_state = thread_interrupt_level(interruptible);
++	cupid_pm_stage = 0;
+ 
+ 	/*
+ 	 *	INVARIANTS (through entire routine):
+@@ -1240,6 +1251,7 @@
+ 			thread_interrupt_level(interruptible_state);
+ 
+ 			ktriage_record(thread_tid(current_thread()), KDBG_TRIAGE_EVENTID(KDBG_TRIAGE_SUBSYS_VM, KDBG_TRIAGE_RESERVED, KDBG_TRIAGE_VM_OBJECT_NOT_ALIVE), 0 /* arg */);
++			cupid_pm_stage = 1;
+ 			return VM_FAULT_MEMORY_ERROR;
+ 		}
+ 
+@@ -1363,6 +1375,7 @@
+ 					vm_fault_cleanup(object, first_m);
+ 					thread_interrupt_level(interruptible_state);
+ 					ktriage_record(thread_tid(current_thread()), KDBG_TRIAGE_EVENTID(KDBG_TRIAGE_SUBSYS_VM, KDBG_TRIAGE_RESERVED, KDBG_TRIAGE_VM_GUARDPAGE_FAULT), 0 /* arg */);
++					cupid_pm_stage = 2;
+ 					return VM_FAULT_MEMORY_ERROR;
+ 				}
+ 			}
+@@ -1375,6 +1388,21 @@
+ #if TRACEFAULTPAGE
+ 				dbgTrace(0xBEEF0006, (unsigned int) m, (unsigned int) error_code);      /* (TEST/DEBUG) */
+ #endif
++				{
++					const char *src = (object->pager != MEMORY_OBJECT_NULL && object->pager->mo_pager_ops != NULL) ?
++					    object->pager->mo_pager_ops->memory_object_pager_name : NULL;
++					char *dst = cupid_pe_pager;
++					if (src == NULL) {
++						src = object->internal ? "internal" : "nopager";
++					}
++					while (dst < cupid_pe_pager + sizeof(cupid_pe_pager) - 1 && *src != '\0') {
++						*dst++ = *src++;
++					}
++					*dst = '\0';
++				}
++				cupid_pm_stage = 3;
++				cupid_pe_err = (uint64_t)m->vmp_error;
++				cupid_pe_off = (uint64_t)(m->vmp_offset + object->paging_offset);
+ 				if (error_code) {
+ 					*error_code = KERN_MEMORY_ERROR;
+ 				}
+@@ -1938,6 +1966,7 @@
+ 				};
+ 				enum vm_subsys_error_codes kdbg_code = object_destroy_errors[(vm_object_destroy_reason_t)object->no_pager_reason];
+ 				ktriage_record(thread_tid(current_thread()), KDBG_TRIAGE_EVENTID(KDBG_TRIAGE_SUBSYS_VM, KDBG_TRIAGE_RESERVED, kdbg_code), 0 /* arg */);
++				cupid_pm_stage = 4;
+ 				return VM_FAULT_MEMORY_ERROR;
+ 			}
+ 
+@@ -2049,6 +2078,22 @@
+ 
+ data_requested:
+ 			if (rc != ERR_SUCCESS) {
++				cupid_pm_stage = 5;
++				cupid_pf_rc = (uint64_t)rc;
++				cupid_pf_off = (uint64_t)(vm_object_trunc_page(offset) + object->paging_offset);
++				cupid_pf_size = (uint64_t)object->vo_size;
++				{
++					const char *src = (object->pager != MEMORY_OBJECT_NULL && object->pager->mo_pager_ops != NULL) ?
++					    object->pager->mo_pager_ops->memory_object_pager_name : NULL;
++					char *dst = cupid_pf_pager;
++					if (src == NULL) {
++						src = object->internal ? "internal" : "nopager";
++					}
++					while (dst < cupid_pf_pager + sizeof(cupid_pf_pager) - 1 && *src != '\0') {
++						*dst++ = *src++;
++					}
++					*dst = '\0';
++				}
+ 				vm_fault_cleanup(object, first_m);
+ 				thread_interrupt_level(interruptible_state);
+ 
+diff --git a/osfmk/vm/vm_dyld_pager.c b/osfmk/vm/vm_dyld_pager.c
+--- a/osfmk/vm/vm_dyld_pager.c
++++ b/osfmk/vm/vm_dyld_pager.c
+@@ -76,6 +76,9 @@
+ 
+ extern int panic_on_dyld_issue;
+ 
++/* cupid diagnostic: last dyld (map_with_linking) pager state / failure (read by the sleh.c panic text). */
++uint64_t cupid_dp_stage, cupid_dp_off, cupid_dp_uva, cupid_dp_retval, cupid_dp_fmt, cupid_dp_slide, cupid_dp_img;
++
+ /*
+  * DYLD page in linking pager.
+  *
+@@ -1004,6 +1007,14 @@
+ 	assert(pager->dyld_is_mapped); /* pager is mapped */
+ 	hdr = (struct mwl_info_hdr *)pager->dyld_link_info;
+ 
++	cupid_dp_stage = 0;
++	cupid_dp_retval = 0;
++	cupid_dp_off = (uint64_t)offset;
++	cupid_dp_uva = 0;
++	cupid_dp_fmt = hdr->mwli_pointer_format;
++	cupid_dp_slide = hdr->mwli_slide;
++	cupid_dp_img = hdr->mwli_image_address;
++
+ 	/*
+ 	 * Gather in a UPL all the VM pages requested by VM.
+ 	 */
+@@ -1021,6 +1032,8 @@
+ 	    offset, upl_size,
+ 	    &upl, NULL, NULL, upl_flags, VM_KERN_MEMORY_SECURITY);
+ 	if (kr != KERN_SUCCESS) {
++		cupid_dp_stage = 1;
++		cupid_dp_retval = (uint64_t)kr;
+ 		ktriage_record(thread_tid(current_thread()), KDBG_TRIAGE_EVENTID(KDBG_TRIAGE_SUBSYS_DYLD_PAGER, KDBG_TRIAGE_RESERVED, KDBG_TRIAGE_DYLD_PAGER_NO_UPL), kr /* arg */);
+ 		if (panic_on_dyld_issue) {
+ 			panic("%s(): upl_request(%p, 0x%llx, 0x%llx) ret %d", __func__,
+@@ -1101,6 +1114,9 @@
+ 			OS_FALLTHROUGH;
+ 		case VM_FAULT_MEMORY_ERROR:
+ 			/* the page is not there ! */
++			cupid_dp_stage = 2;
++			cupid_dp_off = (uint64_t)(offset + cur_offset);
++			cupid_dp_retval = error_code ? (uint64_t)error_code : (uint64_t)vmfr;
+ 			if (error_code) {
+ 				retval = error_code;
+ 			} else {
+@@ -1186,9 +1202,16 @@
+ 			if (panic_on_dyld_issue) {
+ 				panic("%s(): Range not found for offset 0x%llx", __func__, (long long)cur_offset);
+ 			}
++			cupid_dp_stage = 3;
++			cupid_dp_off = (uint64_t)(offset + cur_offset);
++			cupid_dp_retval = (uint64_t)KERN_FAILURE;
+ 			retval = KERN_FAILURE;
+ 		} else if (fixup_page(dst_vaddr, userVA, pager) != KERN_SUCCESS) {
+ 			/* KDBG / printf was done under fixup_page() */
++			cupid_dp_stage = 4;
++			cupid_dp_off = (uint64_t)(offset + cur_offset);
++			cupid_dp_uva = (uint64_t)userVA;
++			cupid_dp_retval = (uint64_t)KERN_FAILURE;
+ 			retval = KERN_FAILURE;
+ 		}
+ 		if (retval != KERN_SUCCESS) {
+diff --git a/osfmk/vm/vm_shared_region_pager.c b/osfmk/vm/vm_shared_region_pager.c
+--- a/osfmk/vm/vm_shared_region_pager.c
++++ b/osfmk/vm/vm_shared_region_pager.c
+@@ -67,6 +67,10 @@
+ 
+ extern int panic_on_dyld_issue;
+ 
++/* cupid diagnostic: last shared_region pager state / failure (read by the sleh.c panic text). */
++uint64_t cupid_sr_stage, cupid_sr_sub, cupid_sr_off, cupid_sr_boff, cupid_sr_kr;
++uint64_t cupid_sr_page, cupid_sr_part, cupid_sr_slide, cupid_sr_slid, cupid_sr_start, cupid_sr_end, cupid_sr_ver;
++
+ /*
+  * SHARED REGION MEMORY PAGER
+  *
+@@ -568,6 +572,7 @@
+ {
+ 	vm_shared_region_slide_info_t si = pager->srp_slide_info;
+ 	if (si->si_slide_info_entry->version != 5) {
++		cupid_sr_sub = 1;
+ 		return KERN_FAILURE;
+ 	}
+ 	vm_shared_region_slide_info_entry_v5_t v5 = &si->si_slide_info_entry->v5;
+@@ -575,7 +580,10 @@
+ 	const vm_object_offset_t offset_in_sliding_range = offset_in_backing_object - si->si_start;
+ 	const uint32_t page_index = (uint32_t)(offset_in_sliding_range / v5->page_size);
+ 	const uint32_t part = (uint32_t)((offset_in_sliding_range % v5->page_size) / PAGE_SIZE);
++	cupid_sr_page = page_index;
++	cupid_sr_part = part;
+ 	if (page_index >= v5->page_starts_count || parts > 4) {
++		cupid_sr_sub = 2;
+ 		return KERN_FAILURE;
+ 	}
+ 
+@@ -584,6 +592,7 @@
+ 		const vm_size_t bytes = (vm_size_t)v5->page_starts_count * parts * sizeof(uint16_t);
+ 		uint16_t *fresh = kalloc_data(bytes, Z_WAITOK);
+ 		if (fresh == NULL) {
++			cupid_sr_sub = 8;
+ 			return KERN_RESOURCE_SHORTAGE;
+ 		}
+ 		for (vm_size_t i = 0; i < bytes / sizeof(uint16_t); ++i) {
+@@ -612,6 +621,7 @@
+ 	if (os_atomic_load(&mine[0], relaxed) == SRP_PART_UNKNOWN) {
+ 		const uint16_t first = v5->page_starts[page_index];
+ 		if (first != DYLD_CACHE_SLIDE_V5_PAGE_ATTR_NO_REBASE && (first >= v5->page_size || (first & 7))) {
++			cupid_sr_sub = 3;
+ 			return KERN_FAILURE;
+ 		}
+ 		SRP_RESOLVE(0, first == DYLD_CACHE_SLIDE_V5_PAGE_ATTR_NO_REBASE ? VM_SR_PART_NONE : first);
+@@ -620,6 +630,7 @@
+ 	if (os_atomic_load(&mine[part], relaxed) == SRP_PART_UNKNOWN) {
+ 		void *buffer = kalloc_data(PAGE_SIZE, Z_WAITOK);
+ 		if (buffer == NULL) {
++			cupid_sr_sub = 9;
+ 			return KERN_RESOURCE_SHORTAGE;
+ 		}
+ 		while (kr == KERN_SUCCESS && os_atomic_load(&mine[part], relaxed) == SRP_PART_UNKNOWN) {
+@@ -630,17 +641,23 @@
+ 			}
+ 			const uint16_t start = os_atomic_load(&mine[known], relaxed);
+ 			if (start == VM_SR_PART_NONE || start == SRP_PART_UNKNOWN) {
++				cupid_sr_sub = 4;
+ 				kr = KERN_FAILURE;
+ 				break;
+ 			}
+ 			kr = shared_region_pager_peek(pager,
+ 			    si->si_start + (vm_object_offset_t)page_index * v5->page_size + (vm_object_offset_t)known * PAGE_SIZE,
+ 			    buffer, fault_info);
++			if (kr != KERN_SUCCESS) {
++				cupid_sr_sub = 5;
++			}
+ 			if (kr == KERN_SUCCESS) {
+ 				uint32_t next;
+ 				kr = vm_shared_region_slide_part_v5(si, (vm_offset_t)buffer, 0, known, start, false, &next, 0);
+ 				if (kr == KERN_SUCCESS) {
+ 					SRP_RESOLVE(known + 1, next);
++				} else {
++					cupid_sr_sub = 6;
+ 				}
+ 			}
+ 		}
+@@ -665,6 +682,9 @@
+ 	if (kr == KERN_SUCCESS && part + 1 < parts && os_atomic_load(&mine[part + 1], relaxed) == SRP_PART_UNKNOWN) {
+ 		SRP_RESOLVE(part + 1, next);
+ 	}
++	if (kr != KERN_SUCCESS) {
++		cupid_sr_sub = 7;
++	}
+ #undef SRP_RESOLVE
+ 	return kr;
+ }
+@@ -729,6 +749,23 @@
+ 
+ 	PAGER_DEBUG(PAGER_PAGEIN, ("shared_region_pager_data_request: %p, %llx, %x, %x, pager %p\n", mem_obj, offset, length, protection_required, pager));
+ 
++	{
++		vm_shared_region_slide_info_t si = pager->srp_slide_info;
++
++		cupid_sr_stage = 0;
++		cupid_sr_sub = 0;
++		cupid_sr_kr = 0;
++		cupid_sr_off = (uint64_t)offset;
++		cupid_sr_boff = (uint64_t)pager->srp_backing_offset;
++		cupid_sr_page = 0;
++		cupid_sr_part = 0;
++		cupid_sr_slide = (uint64_t)si->si_slide;
++		cupid_sr_slid = (uint64_t)si->si_slid_address;
++		cupid_sr_start = (uint64_t)si->si_start;
++		cupid_sr_end = (uint64_t)si->si_end;
++		cupid_sr_ver = (uint64_t)si->si_slide_info_entry->version;
++	}
++
+ 	/*
+ 	 * Gather in a UPL all the VM pages requested by VM.
+ 	 */
+@@ -746,6 +783,8 @@
+ 	    offset, upl_size,
+ 	    &upl, NULL, NULL, upl_flags, VM_KERN_MEMORY_SECURITY);
+ 	if (kr != KERN_SUCCESS) {
++		cupid_sr_stage = 1;
++		cupid_sr_kr = (uint64_t)kr;
+ 		ktriage_record(thread_tid(current_thread()), KDBG_TRIAGE_EVENTID(KDBG_TRIAGE_SUBSYS_SHARED_REGION, KDBG_TRIAGE_RESERVED, KDBG_TRIAGE_SHARED_REGION_NO_UPL), kr /* arg */);
+ 		if (panic_on_dyld_issue) {
+ 			panic("%s(): upl_request(%p, 0x%llx, 0x%llx) ret %d", __func__,
+@@ -833,6 +872,10 @@
+ 			OS_FALLTHROUGH;
+ 		case VM_FAULT_MEMORY_ERROR:
+ 			/* the page is not there ! */
++			cupid_sr_stage = 2;
++			cupid_sr_off = (uint64_t)(offset + cur_offset);
++			cupid_sr_boff = (uint64_t)(pager->srp_backing_offset + offset + cur_offset);
++			cupid_sr_kr = error_code ? (uint64_t)error_code : (uint64_t)vmfr;
+ 			if (error_code) {
+ 				retval = error_code;
+ 			} else {
+@@ -913,6 +956,10 @@
+ 			} else {
+ 				kr = shared_region_pager_slide_part(pager, dst_vaddr, offset_in_backing_object, slide_start_address, &fault_info);
+ 				if (kr != KERN_SUCCESS) {
++					cupid_sr_stage = 3;
++					cupid_sr_off = (uint64_t)(offset + cur_offset);
++					cupid_sr_boff = (uint64_t)offset_in_backing_object;
++					cupid_sr_kr = (uint64_t)kr;
+ 					if (panic_on_dyld_issue) {
+ 						panic("%s(): shared region 4 KiB part slide error %d", __func__, kr);
+ 					}
+@@ -995,6 +1042,10 @@
+ 				    kr);
+ 			}
+ 			if (kr != KERN_SUCCESS) {
++				cupid_sr_stage = 4;
++				cupid_sr_off = (uint64_t)(offset + cur_offset);
++				cupid_sr_kr = (uint64_t)kr;
++				cupid_sr_page = (uint64_t)(offset_in_sliding_range / slide_info_page_size);
+ 				ktriage_record(thread_tid(current_thread()), KDBG_TRIAGE_EVENTID(KDBG_TRIAGE_SUBSYS_SHARED_REGION, KDBG_TRIAGE_RESERVED, KDBG_TRIAGE_SHARED_REGION_SLIDE_ERROR), kr /* arg */);
+ 				if (panic_on_dyld_issue) {
+ 					panic("%s(): shared region slide error %d",
+diff --git a/bsd/kern/kern_xxx.c b/bsd/kern/kern_xxx.c
+--- a/bsd/kern/kern_xxx.c
++++ b/bsd/kern/kern_xxx.c
+@@ -102,6 +102,10 @@
+ extern void reset_osvariant_status(void);
+ extern void reset_osreleasetype(void);
+ 
++/* cupid diagnostic: last userspace reboot(2) request (read by the panics). */
++uint64_t cupid_rb_howto, cupid_rb_pid;
++char     cupid_rb_comm[20];
++
+ int
+ reboot(struct proc *p, struct reboot_args *uap, __unused int32_t *retval)
+ {
+@@ -152,6 +156,17 @@
+ #endif
+ 	if (!error) {
+ 		OSBitOrAtomic(P_REBOOT, &p->p_flag);  /* No more signals for this proc */
++		{
++			char *dst = cupid_rb_comm;
++			const char *src = p->p_comm;
++
++			cupid_rb_howto = (uint64_t)uap->opt;
++			cupid_rb_pid = (uint64_t)p->p_pid;
++			while (dst < cupid_rb_comm + sizeof(cupid_rb_comm) - 1 && src != NULL && *src != '\0') {
++				*dst++ = *src++;
++			}
++			*dst = '\0';
++		}
+ 		error = reboot_kernel(uap->opt, message);
+ 	}
+ 
+diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -2646,6 +2646,9 @@
+ 	}
+ }
+ 
++/* cupid diagnostic: last userspace reboot(2) request (kern_xxx.c). */
++extern uint64_t cupid_rb_howto, cupid_rb_pid;
++extern char cupid_rb_comm[20];
+ 
+ void
+ vnode_rele(vnode_t vp)
+@@ -2684,9 +2687,10 @@
+ 		 * possible that when the vnode is examined, its usecount is
+ 		 * different than what will be printed in this panic message.
+ 		 */
+-		panic("vnode_rele_ext: vp %p usecount -ve : %d.  v_tag = %d, v_type = %d, v_flag = %x. iocount = %d, holdcount = %u, lflag = %x, writecount = %d.",
++		panic("vnode_rele_ext: vp %p usecount -ve : %d.  v_tag = %d, v_type = %d, v_flag = %x. iocount = %d, holdcount = %u, lflag = %x, writecount = %d. cupid rb=0x%llx/%llu/%s",
+ 		    vp, old_usecount - 1, vp->v_tag, vp->v_type, vp->v_flag,
+-		    vp->v_iocount, vp->v_holdcount, (unsigned)vp->v_lflag, vp->v_writecount);
++		    vp->v_iocount, vp->v_holdcount, (unsigned)vp->v_lflag, vp->v_writecount,
++		    (unsigned long long)cupid_rb_howto, (unsigned long long)cupid_rb_pid, cupid_rb_comm);
+ 	}
+ 
+ 	if (fmode & FWRITE) {
