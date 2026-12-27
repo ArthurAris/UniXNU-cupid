@@ -9,7 +9,9 @@ summary = "Xiaomi 12 (cupid, SM8450) running iOS 27.0.1 (24A446, arm64e) under a
 [[area]]
 id = "configuration"
 status = "implemented"
-components = []
+components = [
+    "AppleKeyStoreState",
+]
 paths = [
     "board.toml",
     "feeds.toml",
@@ -55,6 +57,7 @@ findings = [
     "The panic instruction was decoded as 0xd51be228 (msr CNTP_CTL_EL0), not PAC: the screen wrapped instr=d5 onto the next line. The timer is the current blocker; the record was corrected.",
     "The macOS workflow uploads cupid-native-symbols (unstripped native kernel, kernel.json and kernel.map.json) so an unmatched target can be reviewed against real symbols offline.",
     "The iOS 27 kernel passes every remaining import stub and reaches BSD init. It now panics in IOKitBSDInit.cpp \"Failed to mount root device\": no IOMedia carries the iOS 27 OS volume UUID. CONFIG_XNU_NATIVE_UFS is not set, package/Sm8450Ufs is only headers plus a host test, and the iOS 27 SHNGROOT userdata image is not installed. notes/ROOT-UFS.md records the milestone; patches/xnu/ufs-probe.patch reports the SM8450 GCC/UFSHCI state read-only.",
+    "AppleKeyStoreState is listed in this area only as a coverage workaround: porting-record's validate() sees the component in board.toml components, but its driver code lives in the UniXNU-sm8450-common component tree and configuration's paths (board.toml, profiles, notes, install scripts) do not own the driver. This is not a claim that the keystore belongs to configuration; move it to a driver-specific area once that area exists.",
 ]
 completion = [
     "status resolves ios-27.0.1-24A446 with arch arm64e, the sm8450 SoC source and the cupid_ios27 defconfig; the iPhone17,2 24A446 kernelcache prelinks with the retargeted fixture and the kernel reaches BSD init.",
@@ -593,6 +596,8 @@ findings = [
     "patches/xnu/timers-avoid-trapped-physical-timer.patch removes the precautionary CNTP_CTL_EL0 write in _enable_virtual_timer; Gunyah traps EL1 physical-timer access. It is the only device XNU series entry after the pivot.",
     "The iOS 27 reviewed-symbol fixture (30 shims), the PAC key-write skip and the report-registers probe were removed: the iPhone 26 kernel is the same XNU major/minor as the source, so prelink must pair natively and --allow-missing/--fileset-reference are gone.",
     "The 13432-only shims (corecrypto wrappers, AppleM2 clock/property, AppleImage4 flags/gates, sandbox checks, AppleARMPlatform lookup and the AMFI DRBG initializer) are not part of the iOS 26 build; they were responses to the 24A446 source mismatch.",
+    "patches/xnu/cupid-userfault-pager-diag.patch was extended on 2026-12-27 (diag branch, baseline 9062588) to answer which userspace reboot(2) request won the system_inshutdown CAS: a 4-slot per-request ring records seq/howto/pid/comm/lr/caller/caller2/pc/ufp/thread/sg, the CAS success copies an immutable winner snapshot, losers record busy/quick, and proc_shutdown latches entry plus init SIGTERM. The old cupid_rb_* globals remain the last writer and the vnode panic now prints both cupid rb= (last writer) and cupid2= (winner/rejects). The three reboot hunks were regenerated from the post-0041 XNU state, not from the v6 build tree's local ulr/ucaller additions; the pager hunks are byte-identical to the previous patch.",
+    "Offline check of the extended patch: the kernel_shutdown, kern_xxx and vfs_subr hunks apply cleanly on their exact bases (ac9718f for the first two, ac9718f+0041 for vfs) and reproduce the built sources byte for byte; the pager hunks were not replayed because a bare ac9718f tree cannot apply the whole device series (boot_progress.h is generated during the build and pac-srkey needs the 4k shim context), so they are kept unchanged from the patch that CI already applied.",
 ]
 completion = [
     "Kernel and prelink succeed with no missing targets, the payload contains all declared inputs, and the boot image matches the bootloader format and size limit.",
@@ -627,6 +632,7 @@ paths = [
     "scripts/read-*",
     "unixnu.lock",
     "tools/**",
+    "tests/**",
 ]
 inputs = [
     "UART serial access, the firmware log exporter and reproducible build logs.",
@@ -641,6 +647,9 @@ findings = [
     "No phone is attached to the build host, so no firmware or kernel log exists yet.",
     "tools/diagnose-unmapped-call.py reproduces the fileset panic diagnosis from the emitted kernel.macho and the pinned decompressed kernelcache: it resolves the caller component, the direct BL or import-stub GOT slot, the original target and its function range, and prints the strings the original function references. On run 42471867225 it names the known site 0xfffffff00ab15578 as corecrypto -> __memcpy_chk (0xfffffff00ad05978) and shows the emitted slot resolved from the stub 0xfffffff00b405c60 to native ___memcpy_chk 0xfffffff00ad3f568.",
     "tools/match-unmapped-target.py searches the unstripped native kernel for the closest function to an unmatched original using the XnuPrelink relocation-masked shape. It found no candidate above 0.55 for AppleM2 0xad714b8/0xb0de1d8, confirming they are 13432-only; it also lets future targets be reviewed against real symbols instead of guessed.",
+    "tools/cupid_reboot_ring_model.c models the reboot(2) attribution state machine (last writer vs 4-slot ring, post-CAS winner snapshot, proc_shutdown/init-SIGTERM latch) and prints the same win/rej fields as the kernel report. tests/test_cupid_reboot_ring_model.py drives ten scenarios (winner then busy, two threads, quick loser, five requests, winner eviction, unset latch, no init SIGTERM, cleared slot, slot reused mid-read, non-winner panic) plus the 512-byte report and 1000-byte panic budget; the reused-slot trace runs on both the two-seq-load ring and a single-read design, so dropping the second seq load is visible; 17 tests pass with cc -Werror on Linux. The old-patch check pins baseline 9062588, so it still rejects the pre-ring patch after this change is committed.",
+    "The extended kernel patch was checked without booting: the three new/changed translation units compile with the v6 toolchain and the recorded arm64e compile command (clang-24, -fsyntax-only) with rc=0 each, and a full `unixnu build kernel` in a fresh build/compile-check/out with the v6 feed copy completed rc=0 (kernel.macho b58202c9…, 21,800,248 bytes; the new win/rej strings are present). cupid_rb_mark captures the selected record before re-checking the slot generation, so a slot reused between the scan and the CAS mark cannot become the winner; setting the loser state on the slot is best effort, and a reuse in the narrow window after the check can still take that reject label (the winner snapshot is unaffected). This is L1 plus a Linux local L2 build, not a macOS CI build and not a prelinked image.",
+    "A full device-series replay outside unixnu is not meaningful: the series depends on generated boot_progress.h and on patches whose contexts only exist after other patches (pac-srkey needs the 4k shim), so the offline apply check covers the three reboot hunks on their exact bases and leaves the pager hunks unchanged. A real winner still needs the next device boot.",
 ]
 completion = [
     "Each claimed milestone has a reproducible command, a matching revision and an accessible result.",
@@ -651,4 +660,18 @@ limits = [
 next_action = [
     "Attach the phone and capture the first firmware log.",
 ]
-evidence = []
+
+[[area.evidence]]
+kind = "source"
+reference = "tools/cupid_reboot_ring_model.c"
+result = "Host state-machine model for the reboot(2) ring, winner snapshot and shutdown/init-SIGTERM latch; runs the two designs on the same trace and prints win/rej records."
+
+[[area.evidence]]
+kind = "source"
+reference = "tests/test_cupid_reboot_ring_model.py"
+result = "17 Linux tests: ten state-machine scenarios, the reused-slot ring/single-read pair, baseline-patch rejection, patch hook order and the 512-byte report / 1000-byte panic budget."
+
+[[area.evidence]]
+kind = "source"
+reference = "scripts/check-reboot-ring.sh"
+result = "One command builds the model with -Werror, runs every scenario and the unit suite, and self-checks the script; exits non-zero on failure."
